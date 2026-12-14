@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sl-xmas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#0c0c0c;--bar:#1f1f1f;--ink:#cccccc;--dim:#8a8a8a;--acc:#e74856}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 "Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#tb{display:flex;align-items:center;gap:10px;padding:0 12px;height:34px;background:var(--bar);font-size:13px;color:var(--dim);flex:none}
+#tb b{color:var(--ink);font-weight:600}
+#term{flex:1;position:relative;overflow:hidden;cursor:text}
+#scr{margin:0;position:absolute;inset:6px 8px;font-family:"JetBrains Mono","Cascadia Mono",Consolas,monospace;line-height:1.2;white-space:pre;color:#cccccc;overflow:hidden}
+#kb{position:absolute;opacity:0;left:0;top:0;width:1px;height:1px;font-size:16px;border:0;padding:0}
+.r{color:#c50f1f}.g{color:#13a10e}.y{color:#c19c00}.b{color:#0037da}.m{color:#881798}.c{color:#3a96dd}.w{color:#cccccc}
+.R{color:#e74856;font-weight:700}.G{color:#16c60c;font-weight:700}.Y{color:#f9f1a5;font-weight:700}.B{color:#3b78ff;font-weight:700}.M{color:#b4009e;font-weight:700}.C{color:#61d6d6;font-weight:700}.W{color:#f2f2f2;font-weight:700}
+.X{color:#ff2a2a;font-weight:700;text-shadow:0 0 6px #ff2a2a}
+.k{background:#cccccc;color:#0c0c0c}
+</style>
+<div id="tb"><b>C:\WINDOWS\system32\cmd.exe</b><span>— sl-xmas</span></div>
+<div id="term"><pre id="scr" aria-label="Animated terminal"></pre><input id="kb" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command line"></div>
+
+<style>
+#ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;background:var(--bar);flex:none}
+#ctl button{font:600 14px/1 "Segoe UI",system-ui,sans-serif;min-height:40px;padding:0 14px;border-radius:6px;border:1px solid #3a3a3a;background:#2b2b2b;color:var(--ink);cursor:pointer}
+#ctl button[aria-pressed=true]{background:#3a1a1d;border-color:var(--acc);color:#fff}
+#ctl button:focus-visible{outline:2px solid #61d6d6;outline-offset:2px}
+#ctl #go{background:var(--acc);border-color:var(--acc);color:#fff}
+#ctl small{color:var(--dim);font-size:13px;margin-inline-start:auto}
+</style>
+<div id="ctl">
+  <button id="go">Run sl</button>
+  <button data-f="l" aria-pressed="false" title="Rudolph pulls a Christmas tree on a sled">-l tree</button>
+  <button data-f="a" aria-pressed="false" title="HO HO HO and dropping presents">-a presents</button>
+  <button data-f="F" aria-pressed="false" title="Sleigh takes off and flies">-F fly</button>
+  <button data-f="n" aria-pressed="false" title="No snow">-n no snow</button>
+  <button data-f="q" aria-pressed="false" title="No ticker">-q quiet</button>
+  <button data-f="e" aria-pressed="false" title="Allow Esc or Ctrl+C to stop">-e escape</button>
+  <small>Or click the window and type <b>sl -la</b>, then Enter</small>
+</div>
+
+<script>
+{
+const S = {"rudolph": [["  \\_\\ /_/        ", "    \\V/          ", "    /o \\_____________ ", "   @_ /              \\~", "      \\_____________/ ", "       /|         |\\  ", "      / |         | \\ "], ["  \\_\\ /_/        ", "    \\V/          ", "    /o \\_____________ ", "   @_ /              \\~", "      \\_____________/ ", "       |\\         /|  ", "       | \\       / |  "]], "sleigh": [["            ,-.         ", "         _,'   `*       ", "        (_______)       ", "        ( o   o )       ", "  _     (  ~~~  )________________ ", " ( \\____/ '---' \\   [##]  [##]   |", "  \\   * HO  HO  HO *    [##]     /", "   \\____________________________/ ", "  ___\\__/________________\\__/____ ", " (_______________________________)"]], "tree": [["           *          ", "          /o\\         ", "         /...\\        ", "        /o..o.\\       ", "       /...o...\\      ", "      /.o.....o.\\     ", "     /...o..o....\\    ", "    /o.....o.....o\\   ", "          |_|         ", "  _   ____|_|_____    ", " ( \\_[gift]_[gift]_|  ", "  \\________________/  ", " (__________________) "]], "ticker": "  ***  Merry X-mas and a Happy New Year  ***  "};
+S.reindeer = S.rudolph.map(f => f.map(l => l.replaceAll('@', '.')));
+const REIN = '~-~-', LIGHTS = ['R', 'Y', 'B', 'M', 'C'], TICKER_ROW = 1, REIN_FROM_BOTTOM = 3;
+const BUBBLE = 'HO HO HO! Merry Christmas!';
+const USAGE = [
+  'Usage: sl [-l] [-t] [-a] [-F] [-n] [-q] [-e]   (anything else is ignored, like sl)',
+  '  (default)  Rudolph + reindeer pulling Santa\'s sleigh',
+  '  -l / -t    Rudolph pulling a decorated Christmas tree on a sled',
+  '  -a         Santa shouts "HO HO HO!" and drops presents',
+  '  -F         the sleigh takes off and flies up across the screen',
+  '  -n         no snow',
+  '  -q         quiet: no "Merry X-mas and a Happy New Year" ticker on top',
+  '  -e         allow Esc / Ctrl+C to quit (otherwise keys are ignored)',
+  'Flags combine just like sl:  sl -la  ->  tree + presents'];
+const mod = (a, n) => ((a % n) + n) % n;
+const rnd = a => a[Math.floor(Math.random() * a.length)];
+
+const scr = document.getElementById('scr'), term = document.getElementById('term'), kb = document.getElementById('kb');
+let rows = 30, cols = 120, grid = [];
+
+function fit() {
+  const w = term.clientWidth - 16, h = term.clientHeight - 12;
+  let fs = Math.max(5, Math.min(16, w / (122 * 0.6)));
+  scr.style.fontSize = fs + 'px';
+  const probe = document.createElement('span'); probe.textContent = 'M'.repeat(50);
+  scr.textContent = ''; scr.appendChild(probe);
+  const cw = probe.getBoundingClientRect().width / 50, ch = fs * 1.2;
+  cols = Math.max(20, Math.floor(w / cw)); rows = Math.max(12, Math.floor(h / ch));
+}
+
+function clear() { grid = Array.from({ length: rows }, () => Array.from({ length: cols }, () => [' ', ''])); }
+
+// Draw s at (y,x), clipped. Spaces inside the shape are opaque (hide snow); leading/trailing aren't.
+function put(y, x, s, attr, opaque = true) {
+  if (y < 0 || y >= rows) return;
+  const first = s.length - s.replace(/^ +/, '').length, last = s.replace(/ +$/, '').length;
+  for (let i = 0; i < s.length; i++) {
+    const sx = x + i, ch = s[i];
+    if (sx < 0 || sx >= cols) continue;
+    if (ch === ' ' && !(opaque && first <= i && i < last)) continue;
+    grid[y][sx] = [ch, typeof attr === 'function' ? attr(ch) : attr];
+  }
+}
+
+function charAttr(kind, ch, tick, row) {
+  if (kind === 'rudolph' || kind === 'reindeer') {
+    if (ch === '@') return tick % 6 < 3 ? 'X' : 'R';
+    return 'y';
+  }
+  if (kind === 'sleigh') {
+    if (ch === '*') return 'W';
+    if ('#[]'.includes(ch)) return 'G';
+    if (row <= 2) return 'R';
+    if (row === 3 || (row === 4 && '~('.includes(ch)) || ch === "'") return 'W';
+    if ('HO'.includes(ch)) return 'Y';
+    return 'r';
+  }
+  if (kind === 'tree') {
+    if (ch === '*') return 'Y';
+    if (ch === 'o') return rnd(LIGHTS);
+    if (row <= 7) return 'G';
+    if ('gift[]'.includes(ch)) return 'R';
+    return 'y';
+  }
+  return '';
+}
+
+const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+function render() {
+  let out = '';
+  for (let y = 0; y < rows; y++) {
+    let cur = null, run = '';
+    for (let x = 0; x < cols; x++) {
+      const [ch, a] = grid[y][x];
+      if (a !== cur) { if (run) out += cur ? `<span class="${cur}">${esc(run)}</span>` : esc(run); cur = a; run = ''; }
+      run += ch;
+    }
+    if (run) out += cur ? `<span class="${cur}">${esc(run)}</span>` : esc(run);
+    if (y < rows - 1) out += '\n';
+  }
+  scr.innerHTML = out;
+}
+
+// ---- snow
+let flakes = [];
+function makeSnow() {
+  const n = Math.max(10, Math.floor(rows * cols / 60));
+  flakes = Array.from({ length: n }, () => [Math.random() * rows, Math.floor(Math.random() * cols), rnd("*.+'")]);
+}
+function snow() {
+  for (const f of flakes) {
+    f[0] += rnd([0.3, 0.5, 0.7]); f[1] += rnd([-1, 0, 0, 1]);
+    if (f[0] >= rows) { f[0] = 0; f[1] = Math.floor(Math.random() * cols); }
+    f[1] = mod(f[1], cols);
+    put(Math.floor(f[0]), f[1], f[2], 'w');
+  }
+}
+
+// ---- train
+function build(tree) {
+  return tree ? [['rudolph', S.rudolph], ['tree', S.tree]]
+    : [['rudolph', S.rudolph], ['reindeer', S.reindeer], ['reindeer', S.reindeer], ['sleigh', S.sleigh]];
+}
+const wid = fr => Math.max(...fr[0].map(l => l.length));
+function layout(train) {
+  const height = Math.max(...train.map(([, f]) => f[0].length));
+  const offs = []; let x = 0;
+  train.forEach(([, f], i) => { offs.push(x); x += wid(f); if (i < train.length - 1) x += REIN.length; });
+  return { offs, height, width: x };
+}
+
+// ---- state
+const flags = { l: false, a: false, F: false, n: false, q: false, e: false };
+let phase = 'idle', R = null, lines = [], cmd = '', idleTick = 0;
+
+function parse(args) {
+  const o = { tree: false, acc: false, fly: false, nosnow: false, noticker: false, esc: false };
+  for (const a of args) {
+    if (a === '--help' || a === '-h') return null;
+    if (a.startsWith('-') && !a.startsWith('--')) for (const ch of a.slice(1)) {
+      if ('lt'.includes(ch)) o.tree = true; else if (ch === 'a') o.acc = true; else if (ch === 'F') o.fly = true;
+      else if (ch === 'n') o.nosnow = true; else if (ch === 'q') o.noticker = true; else if (ch === 'e') o.esc = true;
+    }
+  }
+  return o;
+}
+
+function start(o) {
+  const train = build(o.tree), L = layout(train);
+  R = { o, train, ...L, x: cols, tick: 0, presents: [], baseY: Math.max(0, rows - L.height - 1) };
+  phase = 'run'; kb.value = ''; cmd = '';
+}
+
+function exec(line) {
+  lines.push('C:\\> ' + line);
+  const t = line.trim().split(/\s+/).filter(Boolean);
+  if (!t.length) return;
+  const name = t[0].toLowerCase().replace(/\.exe$/, '');
+  if (name === 'sl') {
+    const o = parse(t.slice(1));
+    if (!o) { lines.push(...USAGE, ''); return; }
+    start(o);
+  } else if (name === 'cls' || name === 'clear') { lines = []; }
+  else { lines.push(`'${t[0]}' is not recognized as an internal or external command,`, 'operable program or batch file.', ''); }
+  lines = lines.slice(-200);
+}
+
+function stepRun() {
+  const { o, train, offs, height, width } = R;
+  if (!o.nosnow) snow();
+  if (!o.noticker) {
+    const T = S.ticker, reps = Math.floor(cols / T.length) + 2, off = R.tick % T.length;
+    const line = T.repeat(reps).slice(off, off + cols - 1);
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      put(TICKER_ROW, i, ch, ch === '*' ? 'W' : LIGHTS[mod(i + off - Math.floor(R.tick / 2), LIGHTS.length)]);
+    }
+  }
+  const y0 = o.fly ? R.baseY - Math.floor((cols - R.x) / 4) : R.baseY;
+  const bob = (Math.floor(R.tick / 2) % 2 && !o.fly) ? 1 : 0;
+  const fi = Math.floor(R.tick / 2) % 2;
+  train.forEach(([kind, frames], k) => {
+    const fr = frames[fi % frames.length], off = offs[k];
+    let top = y0 + (height - fr.length);
+    if (kind === 'rudolph' || kind === 'reindeer') top -= off % 2 === 0 ? bob : 1 - bob;
+    fr.forEach((line, r) => put(top + r, R.x + off, line, ch => charAttr(kind, ch, R.tick, r)));
+  });
+  const reinY = y0 + height - REIN_FROM_BOTTOM - 1;
+  for (let k = 0; k < train.length - 1; k++) put(reinY, R.x + offs[k] + wid(train[k][1]), REIN, 'y');
+  if (o.acc) {
+    const sx = R.x + offs[offs.length - 1];
+    put(y0 - 2, sx, '  ' + '_'.repeat(BUBBLE.length + 2), 'w');
+    put(y0 - 1, sx, ' < ' + BUBBLE + ' >', 'W');
+    if (R.tick % 6 === 0) R.presents.push([y0 + 2, sx + 12 + Math.floor(Math.random() * 15)]);
+    const pa = LIGHTS[Math.floor(R.tick / 3) % LIGHTS.length];
+    for (const p of R.presents) { p[0] += 0.6; put(Math.trunc(p[0]), p[1], '[#]', pa); }
+    R.presents = R.presents.filter(p => p[0] < rows);
+  }
+  R.x--; R.tick++;
+  if (R.x <= -width - 2) { phase = 'idle'; R = null; kb.focus({ preventScroll: true }); }
+}
+
+function stepIdle() {
+  if (!flags.n) snow();
+  const prompt = 'C:\\> ' + cmd;
+  const view = [...lines, prompt];
+  const top = Math.max(0, view.length - rows);
+  view.slice(top).forEach((l, i) => put(i, 0, l, 'w'));
+  const cy = view.length - 1 - top, cx = Math.min(prompt.length, cols - 1);
+  if (Math.floor(idleTick / 12) % 2 === 0 && cy < rows) grid[cy][cx] = [grid[cy][cx][0], 'k'];
+  idleTick++;
+}
+
+let last = 0, acc = 0;
+function loop(t) {
+  const dt = Math.min(200, t - (last || t)); last = t; acc += dt;
+  const step = phase === 'run' && R.o.fly ? 50 : 40;
+  if (acc >= step) {
+    acc %= step;
+    clear();
+    if (phase === 'run') stepRun(); else stepIdle();
+    render();
+  }
+  requestAnimationFrame(loop);
+}
+
+function resize() { fit(); makeSnow(); clear(); render(); }
+
+// ---- input
+term.addEventListener('click', () => kb.focus({ preventScroll: true }));
+kb.addEventListener('input', () => { if (phase === 'run') kb.value = ''; else cmd = kb.value; });
+kb.addEventListener('keydown', e => {
+  if (phase === 'run') {
+    if (R.o.esc && (e.key === 'Escape' || (e.ctrlKey && e.key.toLowerCase() === 'c'))) { lines.push('^C'); phase = 'idle'; R = null; }
+    e.preventDefault(); return;                       // swallow keys, like sl
+  }
+  if (e.key === 'Enter') { e.preventDefault(); const c = cmd; kb.value = cmd = ''; exec(c); }
+});
+document.querySelectorAll('#ctl [data-f]').forEach(b => b.addEventListener('click', () => {
+  const f = b.dataset.f; flags[f] = !flags[f]; b.setAttribute('aria-pressed', flags[f]);
+}));
+document.getElementById('go').addEventListener('click', () => {
+  if (phase === 'run') return;
+  const f = Object.keys(flags).filter(k => flags[k]).join('');
+  exec('sl' + (f ? ' -' + f : ''));
+});
+new ResizeObserver(resize).observe(term);
+
+(document.fonts ? document.fonts.ready : Promise.resolve()).then(() => {
+  resize();
+  lines.push('Microsoft Windows [sl-xmas edition]', 'Type sl -h for options.', '');
+  exec('sl');
+  kb.focus({ preventScroll: true });
+  requestAnimationFrame(loop);
+});
+}
+</script>
+</body>
+</html>
