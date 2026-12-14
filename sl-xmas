@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""
+
+For anyone who is familiar with "sl", the opposite application of "ls"...
+
+Here is the "sl-xmas" a Christmas take on the classic `sl` (Steam Locomotive) joke.
+Set a link or rename the sl-xmas to sl and run it.
+
+Type `sl` instead of `ls` and Rudolph drags Santa across your terminal.
+
+Usage: sl-xmas [-l] [-t] [-a] [-F] [-n] [-e] [anything else is ignored, like sl]
+  (default)  Rudolph + reindeer pulling Santa's sleigh
+  -l / -t    Rudolph pulling a decorated Christmas tree on a sled
+  -a         Santa shouts "HO HO HO!" and drops presents
+  -F         the sleigh takes off and flies up across the screen
+  -n         no snow
+  -q         quiet: no "Merry X-mas and a Happy New Year" ticker on top
+  -e         allow Ctrl+C to quit (like sl -e; otherwise Ctrl+C is ignored)
+Flags combine just like sl:  sl -la  ->  tree + presents
+"""
+
+import curses
+import random
+import signal
+import sys
+import time
+
+# ---------------------------------------------------------------- sprites --
+# Every sprite faces LEFT (it travels right -> left).
+# Each sprite is a list of animation frames; each frame is a list of lines.
+
+RUDOLPH = [[
+    r"  \_\ /_/        ",
+    r"    \V/          ",
+    r"    /o \_____________ ",
+    r"   @_ /              \~",
+    r"      \_____________/ ",
+    r"       /|         |\  ",
+    r"      / |         | \ ",
+], [
+    r"  \_\ /_/        ",
+    r"    \V/          ",
+    r"    /o \_____________ ",
+    r"   @_ /              \~",
+    r"      \_____________/ ",
+    r"       |\         /|  ",
+    r"       | \       / |  ",
+]]
+
+# Ordinary reindeer: same body, black nose
+REINDEER = [[ln.replace("@", ".") for ln in fr] for fr in RUDOLPH]
+
+SLEIGH = [[
+    r"            ,-.         ",
+    r"         _,'   `*       ",
+    r"        (_______)       ",
+    r"        ( o   o )       ",
+    r"  _     (  ~~~  )________________ ",
+    r" ( \____/ '---' \   [##]  [##]   |",
+    r"  \   * HO  HO  HO *    [##]     /",
+    r"   \____________________________/ ",
+    r"  ___\__/________________\__/____ ",
+    r" (_______________________________)",
+]]
+
+TREE_SLED = [[
+    r"           *          ",
+    r"          /o\         ",
+    r"         /...\        ",
+    r"        /o..o.\       ",
+    r"       /...o...\      ",
+    r"      /.o.....o.\     ",
+    r"     /...o..o....\    ",
+    r"    /o.....o.....o\   ",
+    r"          |_|         ",
+    r"  _   ____|_|_____    ",
+    r" ( \_[gift]_[gift]_|  ",
+    r"  \________________/  ",
+    r" (__________________) ",
+]]
+
+PRESENT = ["[#]"]
+
+TICKER = "  ***  Merry X-mas and a Happy New Year  ***  "   # edit to taste
+TICKER_ROW = 1                # screen row of the scrolling ticker
+
+REIN_ROW_FROM_BOTTOM = 3    # row (counted from bottom) where reins attach
+
+
+# --------------------------------------------------------------- colours --
+def init_colors():
+    curses.start_color()
+    try:
+        curses.use_default_colors()
+        bg = -1
+    except curses.error:
+        bg = curses.COLOR_BLACK
+    pairs = {
+        "red": curses.COLOR_RED, "green": curses.COLOR_GREEN,
+        "yellow": curses.COLOR_YELLOW, "blue": curses.COLOR_BLUE,
+        "magenta": curses.COLOR_MAGENTA, "cyan": curses.COLOR_CYAN,
+        "white": curses.COLOR_WHITE,
+    }
+    out = {}
+    for i, (name, col) in enumerate(pairs.items(), start=1):
+        curses.init_pair(i, col, bg)
+        out[name] = curses.color_pair(i)
+    out["brown"] = out["yellow"]          # 8-colour terminals: yellow ~ brown
+    return out
+
+
+LIGHTS = ["red", "yellow", "blue", "magenta", "cyan"]
+
+
+def char_attr(kind, ch, C, tick, row):
+    """Colour for one character of a given sprite kind."""
+    if kind in ("rudolph", "reindeer"):
+        if ch == "@":
+            return C["red"] | curses.A_BOLD | (curses.A_BLINK if tick % 6 < 3 else 0)
+        if ch == "~":
+            return C["yellow"]
+        return C["brown"]
+    if kind == "sleigh":
+        if ch == "*":
+            return C["white"] | curses.A_BOLD
+        if ch in "#[]":
+            return C["green"] | curses.A_BOLD
+        if row <= 2:                       # hat
+            return C["red"] | curses.A_BOLD
+        if row == 3 or (row == 4 and ch in "~(") or ch in "'":
+            return C["white"] | curses.A_BOLD   # face / beard
+        if ch in "HO":
+            return C["yellow"] | curses.A_BOLD
+        return C["red"]
+    if kind == "tree":
+        if ch == "*":
+            return C["yellow"] | curses.A_BOLD
+        if ch == "o":
+            return C[random.choice(LIGHTS)] | curses.A_BOLD
+        if row <= 7:
+            return C["green"] | curses.A_BOLD
+        if ch in "gift[]":
+            return C["red"] | curses.A_BOLD
+        return C["brown"]
+    if kind == "present":
+        return C[LIGHTS[(tick // 3) % len(LIGHTS)]] | curses.A_BOLD
+    if kind == "rein":
+        return C["yellow"]
+    if kind == "bubble":
+        return C["white"] | curses.A_BOLD
+    return 0
+
+
+# -------------------------------------------------------------- drawing --
+def put(scr, y, x, s, attr, rows, cols, opaque=True):
+    """Draw string s at (y, x), clipped to the screen.
+    Spaces inside the drawn shape are opaque (hide snow); leading/trailing aren't."""
+    if y < 0 or y >= rows:
+        return
+    first = len(s) - len(s.lstrip(" "))
+    last = len(s.rstrip(" "))
+    for i, ch in enumerate(s):
+        sx = x + i
+        if sx < 0 or sx >= cols:
+            continue
+        if y == rows - 1 and sx == cols - 1:
+            continue                       # curses can't write bottom-right cell
+        if ch == " " and not (opaque and first <= i < last):
+            continue
+        try:
+            scr.addstr(y, sx, ch, attr(ch) if callable(attr) else attr)
+        except curses.error:
+            pass
+
+
+def build_train(mode):
+    """Return list of (kind, frames) from front (left) to back."""
+    if mode == "tree":
+        return [("rudolph", RUDOLPH), ("tree", TREE_SLED)]
+    return [("rudolph", RUDOLPH), ("reindeer", REINDEER),
+            ("reindeer", REINDEER), ("sleigh", SLEIGH)]
+
+
+REIN = "~-~-"
+
+
+def layout(train):
+    """Compute x-offset of each part and total height/width."""
+    height = max(len(f[0]) for _, f in train)
+    offs, x = [], 0
+    for i, (_, frames) in enumerate(train):
+        offs.append(x)
+        x += max(len(l) for l in frames[0])
+        if i < len(train) - 1:
+            x += len(REIN)
+    return offs, height, x
+
+
+# ----------------------------------------------------------------- snow --
+class Snow:
+    FLAKES = "*.+'"
+
+    def __init__(self, rows, cols):
+        self.rows, self.cols = rows, cols
+        n = max(10, rows * cols // 60)
+        self.f = [[random.uniform(0, rows), random.randrange(cols),
+                   random.choice(self.FLAKES)] for _ in range(n)]
+
+    def step_and_draw(self, scr, C):
+        for fl in self.f:
+            fl[0] += random.choice((0.3, 0.5, 0.7))
+            fl[1] += random.choice((-1, 0, 0, 1))
+            if fl[0] >= self.rows:
+                fl[0], fl[1] = 0, random.randrange(self.cols)
+            fl[1] %= self.cols
+            put(scr, int(fl[0]), fl[1], fl[2], C["white"], self.rows, self.cols)
+
+
+# ----------------------------------------------------------------- main --
+def run(scr, opts):
+    curses.curs_set(0)
+    scr.nodelay(True)
+    C = init_colors()
+    rows, cols = scr.getmaxyx()
+
+    train = build_train("tree" if opts["tree"] else "sleigh")
+    offs, height, width = layout(train)
+    snow = None if opts["nosnow"] else Snow(rows, cols)
+    presents = []                          # [y, x] falling gifts
+    bubble = "HO HO HO! Merry Christmas!"
+
+    base_y = max(0, rows - height - 1)
+    x = cols
+    tick = 0
+    while x > -width - 2:
+        rows, cols = scr.getmaxyx()
+        scr.erase()
+        if snow:
+            snow.rows, snow.cols = rows, cols
+            snow.step_and_draw(scr, C)
+
+        # ticker: scrolls right -> left, endless, rainbow letters
+        if not opts["noticker"]:
+            reps = cols // len(TICKER) + 2
+            off = tick % len(TICKER)
+            line = (TICKER * reps)[off:off + cols - 1]
+            for i, ch in enumerate(line):
+                col = LIGHTS[(i + off - tick // 2) % len(LIGHTS)]
+                attr = C[col] | curses.A_BOLD
+                if ch == "*":
+                    attr = C["white"] | curses.A_BOLD
+                put(scr, TICKER_ROW, i, ch, attr, rows, cols, opaque=True)
+
+        # vertical position: ground, or climbing diagonally when flying
+        if opts["fly"]:
+            travelled = cols - x
+            y0 = base_y - travelled // 4
+        else:
+            y0 = base_y
+        bob = 1 if (tick // 2) % 2 and not opts["fly"] else 0
+
+        frame_ix = (tick // 2) % 2
+        for (kind, frames), off in zip(train, offs):
+            fr = frames[frame_ix % len(frames)]
+            top = y0 + (height - len(fr))
+            # little reindeer hop
+            if kind in ("rudolph", "reindeer"):
+                top -= bob if off % 2 == 0 else (1 - bob)
+            for r, line in enumerate(fr):
+                put(scr, top + r, x + off, line,
+                    lambda ch, k=kind, r=r: char_attr(k, ch, C, tick, r),
+                    rows, cols)
+        # reins between parts
+        rein_y = y0 + height - REIN_ROW_FROM_BOTTOM - 1
+        for (kind, frames), off in zip(train[:-1], offs[:-1]):
+            w = max(len(l) for l in frames[0])
+            put(scr, rein_y, x + off + w, REIN, C["yellow"], rows, cols)
+
+        # -a: speech bubble + presents dropping out of the sleigh
+        if opts["accident"]:
+            sx = x + offs[-1]
+            put(scr, y0 - 2, sx, "  " + "_" * (len(bubble) + 2), C["white"], rows, cols)
+            put(scr, y0 - 1, sx, " < " + bubble + " >",
+                C["white"] | curses.A_BOLD, rows, cols)
+            if tick % 6 == 0:
+                presents.append([float(y0 + 2), sx + random.randint(12, 26)])
+            for p in presents:
+                p[0] += 0.6
+                put(scr, int(p[0]), p[1], PRESENT[0],
+                    char_attr("present", "#", C, tick, 0), rows, cols)
+            presents[:] = [p for p in presents if p[0] < rows]
+
+        scr.refresh()
+        try:
+            scr.getch()                    # swallow keys, like sl
+        except curses.error:
+            pass
+        time.sleep(0.04 if not opts["fly"] else 0.05)
+        x -= 1
+        tick += 1
+
+
+def main():
+    opts = dict(tree=False, accident=False, fly=False, nosnow=False, ctrlc=False,
+                noticker=False)
+    for arg in sys.argv[1:]:
+        if arg.startswith("-") and not arg.startswith("--"):
+            for ch in arg[1:]:
+                if ch in "lt":
+                    opts["tree"] = True
+                elif ch == "a":
+                    opts["accident"] = True
+                elif ch == "F":
+                    opts["fly"] = True
+                elif ch == "n":
+                    opts["nosnow"] = True
+                elif ch == "q":
+                    opts["noticker"] = True
+                elif ch == "e":
+                    opts["ctrlc"] = True
+        elif arg in ("--help", "-h"):
+            print(__doc__)
+            return
+    if not opts["ctrlc"]:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)   # sl tradition: no escape!
+    curses.wrapper(run, opts)
+
+
+if __name__ == "__main__":
+    main()
